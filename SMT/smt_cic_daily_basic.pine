@@ -1,0 +1,76 @@
+//@version=6
+indicator("SMT CIC Daily (Basic)", overlay = true, max_lines_count = 500)
+
+comparisonMode = input.string("Auto", "Comparison Mode", options = ["Auto", "Manual"])
+manualCompareSymbol = input.symbol("OANDA:XAGUSD", "Manual Comparison Symbol")
+lineWidth = input.int(2, "Line Width", minval = 1, maxval = 5)
+
+isDaily = timeframe.isdaily and timeframe.multiplier == 1
+
+getAutoCompareCandidates() =>
+    chartTicker = str.upper(syminfo.ticker)
+    chartPrefix = syminfo.prefix
+    c1 = ""
+    c2 = ""
+    c3 = ""
+
+    if str.contains(chartTicker, "XAU")
+        c1 := chartPrefix + ":XAGUSD"
+        c2 := "OANDA:XAGUSD"
+        c3 := "FOREXCOM:XAGUSD"
+    else if str.contains(chartTicker, "XAG")
+        c1 := chartPrefix + ":XAUUSD"
+        c2 := "OANDA:XAUUSD"
+        c3 := "FOREXCOM:XAUUSD"
+    else if str.contains(chartTicker, "YM") or str.contains(chartTicker, "US30") or str.contains(chartTicker, "DJI")
+        c1 := chartPrefix + ":NQ1!"
+        c2 := "CME_MINI:NQ1!"
+        c3 := "OANDA:NAS100USD"
+    else if str.contains(chartTicker, "NQ") or str.contains(chartTicker, "US100") or str.contains(chartTicker, "NDX")
+        c1 := chartPrefix + ":YM1!"
+        c2 := "CME_MINI:YM1!"
+        c3 := "OANDA:US30USD"
+    else if str.contains(chartTicker, "ES") or str.contains(chartTicker, "US500") or str.contains(chartTicker, "SPX")
+        c1 := chartPrefix + ":NQ1!"
+        c2 := "CME_MINI:NQ1!"
+        c3 := "OANDA:NAS100USD"
+
+    [c1, c2, c3]
+
+hasDailyData(symbolId) =>
+    dailyHigh = request.security(symbolId, "D", high, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    dailyLow = request.security(symbolId, "D", low, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+    str.length(symbolId) > 0 and not na(dailyHigh) and not na(dailyHigh[1]) and not na(dailyLow) and not na(dailyLow[1])
+
+[candidate1, candidate2, candidate3] = getAutoCompareCandidates()
+autoCompareSymbol = hasDailyData(candidate1) ? candidate1 : hasDailyData(candidate2) ? candidate2 : hasDailyData(candidate3) ? candidate3 : ""
+compareSymbol = comparisonMode == "Manual" ? manualCompareSymbol : (str.length(autoCompareSymbol) > 0 ? autoCompareSymbol : manualCompareSymbol)
+
+isSameSymbol = str.upper(compareSymbol) == str.upper(syminfo.tickerid)
+otherHigh = request.security(compareSymbol, "D", high, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+otherLow = request.security(compareSymbol, "D", low, lookahead = barmerge.lookahead_off, ignore_invalid_symbol = true)
+
+lookbackDays = 15
+lookbackMs = float(lookbackDays * 24 * 60 * 60 * 1000)
+daysFromLastBar = (last_bar_time - time) / lookbackMs
+inLast15Days = daysFromLastBar >= 0 and daysFromLastBar <= 1
+
+validData = not na(otherHigh) and not na(otherHigh[1]) and not na(otherLow) and not na(otherLow[1]) and not na(high) and not na(high[1]) and not na(low) and not na(low[1])
+chartSweptPrevHigh = high > high[1]
+otherSweptPrevHigh = otherHigh > otherHigh[1]
+chartSweptPrevLow = low < low[1]
+otherSweptPrevLow = otherLow < otherLow[1]
+
+smtHigh = isDaily and inLast15Days and not isSameSymbol and validData and barstate.isconfirmed and (chartSweptPrevHigh != otherSweptPrevHigh)
+smtLow = isDaily and inLast15Days and not isSameSymbol and validData and barstate.isconfirmed and (chartSweptPrevLow != otherSweptPrevLow)
+
+if smtHigh
+    line.new(bar_index - 1, high[1], bar_index, high, xloc = xloc.bar_index, color = #f57c00, width = lineWidth)
+
+if smtLow
+    line.new(bar_index - 1, low[1], bar_index, low, xloc = xloc.bar_index, color = #f57c00, width = lineWidth)
+
+plotchar(not isDaily, title = "Use Daily TF", char = "D", location = location.top, color = color.orange, size = size.tiny)
+plotchar(isSameSymbol, title = "Invalid Compare Symbol", char = "!", location = location.top, color = color.red, size = size.tiny)
+alertcondition(smtHigh, "SMT/CIC Daily High", "SMT/CIC on Daily high detected between chart symbol and comparison symbol")
+alertcondition(smtLow, "SMT/CIC Daily Low", "SMT/CIC on Daily low detected between chart symbol and comparison symbol")
